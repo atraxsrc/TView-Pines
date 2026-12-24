@@ -1,6 +1,6 @@
 //@version=6
 // =============================================================================
-//  Roman Trade Setup  ::  H12 (720) bias  ->  H1 execution          (rev 7)
+//  Roman Trade Setup  ::  H12 (720) bias  ->  H1 execution          (rev 8)
 //  Phase 1: HTF bias via Market Structure Break (12H)
 //  Phase 2: 50% fib of the swing that created the bias
 //  Phase 3: HTF SFP (only when aligned with bias) + HTF Order Block / Breaker
@@ -68,6 +68,13 @@
 //     with their distance from price. An HTF CLOSE beyond one of them is the
 //     next MSS; the row marked FLIP is the one that turns the current bias.
 //     "waiting for a new swing" = no intact swing yet (a pivot must confirm).
+//
+//  rev 8 changes
+//   - A retest of the broken HTF level needs a bar that touches the level.
+//     Before, every bar on the far side of it counted, so once the level was
+//     lost the MSS filter stayed armed however far away price was.
+//   - The bar that closes through a zone no longer counts as a tap of the
+//     breaker it has just made. A later bar has to come back to it.
 // =============================================================================
 indicator("Roman Trade Setup (H12 to H1)", "Roman Setup", overlay = true,
      max_boxes_count = 50, max_labels_count = 50, max_lines_count = 50)
@@ -134,7 +141,7 @@ thinBody   = input.float(0.25, "Thin body -> use wick (body < x HTF ATR)   0 = o
 showBrk    = input.bool(true, "Show broken HTF level (retest line)", group = gR,
      tooltip = "The HTF swing level that the latest bias break went through. Old support becomes resistance after a bearish break, and the reverse.")
 brkTap     = input.bool(true, "Retest of broken level counts as a zone tap", group = gR,
-     tooltip = "A retest counts once price has first moved at least one LTF ATR(14) away from the level after the break. Lets the MSS filter arm on the retest, which after a fast break is usually much closer than the OB.")
+     tooltip = "A retest is a bar that touches the level, once price has first moved at least one LTF ATR(14) away from it after the break. Lets the MSS filter arm on the retest, which after a fast break is usually much closer than the OB.")
 ctMode     = input.bool(false, "Counter-trend MSS after an opposite HTF SFP", group = gR,
      tooltip = "Off = only bias-aligned trades (the original rules). On = an HTF SFP AGAINST the bias (e.g. a sweep of a low and close back above it in a bearish bias) arms an LTF MSS in the SFP direction for 'Setup window' bars, labelled 'MSS CT'. Counter-trend: trade it smaller.")
 cBrk       = input.color(color.new(#787B86, 0), "Broken level line", group = gR)
@@ -403,17 +410,22 @@ zNewer(int cur, int stamp, bool live) =>
     live and (na(cur) or stamp > cur) ? stamp : cur
 
 // ---- step 1: structure ----
+// Hot = the zone turned into a breaker on this very bar (see ZONE TAPS).
 [nb1, nk1] = zStruct(bBox1, bTop1, bBot1, bBrk1, true)
 bBox1 := nb1
+bool bHot1 = nk1 and not bBrk1
 bBrk1 := nk1
 [nb2, nk2] = zStruct(bBox2, bTop2, bBot2, bBrk2, true)
 bBox2 := nb2
+bool bHot2 = nk2 and not bBrk2
 bBrk2 := nk2
 [ns1, nl1] = zStruct(sBox1, sTop1, sBot1, sBrk1, false)
 sBox1 := ns1
+bool sHot1 = nl1 and not sBrk1
 sBrk1 := nl1
 [ns2, nl2] = zStruct(sBox2, sTop2, sBot2, sBrk2, false)
 sBox2 := ns2
+bool sHot2 = nl2 and not sBrk2
 sBrk2 := nl2
 
 // ---- bias flip: drop zones that now act against the new bias ----
@@ -441,6 +453,7 @@ if na(bBox1) and not na(bBox2)
     bBot1 := bBot2
     bAge1 := bAge2
     bBrk1 := bBrk2
+    bHot1 := bHot2
     bBox2 := na
 if na(sBox1) and not na(sBox2)
     sBox1 := sBox2
@@ -448,6 +461,7 @@ if na(sBox1) and not na(sBox2)
     sBot1 := sBot2
     sAge1 := sAge2
     sBrk1 := sBrk2
+    sHot1 := sHot2
     sBox2 := na
 
 // ---- newest zone per EFFECTIVE side ----
@@ -505,6 +519,7 @@ if evBull and okOb and not dupBull
         bBot2 := bBot1
         bAge2 := bAge1
         bBrk2 := bBrk1
+        bHot2 := bHot1
         bFar2 := bFar1
     bBox1 := box.new(obTm, obT, time + barMs * extendBars, obB, xloc = xloc.bar_time,
              border_color = cObBullBd, bgcolor = cObBullBg, border_width = 1)
@@ -512,6 +527,7 @@ if evBull and okOb and not dupBull
     bBot1 := obB
     bAge1 := nowUnit
     bBrk1 := false
+    bHot1 := false
     bFar1 := false
 
 if evBear and okOb and not dupBear
@@ -526,6 +542,7 @@ if evBear and okOb and not dupBear
         sBot2 := sBot1
         sAge2 := sAge1
         sBrk2 := sBrk1
+        sHot2 := sHot1
         sFar2 := sFar1
     sBox1 := box.new(obTm, obT, time + barMs * extendBars, obB, xloc = xloc.bar_time,
              border_color = cObBearBd, bgcolor = cObBearBg, border_width = 1)
@@ -533,6 +550,7 @@ if evBear and okOb and not dupBear
     sBot1 := obB
     sAge1 := nowUnit
     sBrk1 := false
+    sHot1 := false
     sFar1 := false
 
 // ============================= HTF SFP (bias aligned only) ===================
@@ -572,6 +590,7 @@ if ctSfpB or ctSfpS
 // ============================= ZONE TAPS =====================================
 // Last chart bar that traded into a zone, by the zone's effective direction:
 // a bull OB or bull breaker is support, a bear OB or bear breaker is resistance.
+// The bar that broke a zone is not a tap of the breaker it made (Hot).
 zTouch(box bx, float t, float b) =>
     not na(bx) and low <= t and high >= b
 
@@ -583,17 +602,18 @@ bT2 = zTouch(bBox2, bTop2, bBot2)
 sT1 = zTouch(sBox1, sTop1, sBot1)
 sT2 = zTouch(sBox2, sTop2, sBot2)
 
-if (bT1 and not bBrk1) or (bT2 and not bBrk2) or (sT1 and sBrk1) or (sT2 and sBrk2)
+if (bT1 and not bBrk1) or (bT2 and not bBrk2) or (sT1 and sBrk1 and not sHot1) or (sT2 and sBrk2 and not sHot2)
     tapUpBar := bar_index
-if (sT1 and not sBrk1) or (sT2 and not sBrk2) or (bT1 and bBrk1) or (bT2 and bBrk2)
+if (sT1 and not sBrk1) or (sT2 and not sBrk2) or (bT1 and bBrk1 and not bHot1) or (bT2 and bBrk2 and not bHot2)
     tapDnBar := bar_index
 
 // Retest of the broken HTF level counts as a tap on the bias side, but only after
-// price first moved away from it (so the breaking move itself is not a "retest").
+// price first moved away from it (so the breaking move itself is not a "retest"),
+// and only on a bar that touches it (not on every bar beyond a lost level).
 if brkTap and brkAway and not na(brkLvl)
-    if bias == -1 and high >= brkLvl
+    if bias == -1 and high >= brkLvl and low <= brkLvl
         tapDnBar := bar_index
-    if bias == 1 and low <= brkLvl
+    if bias == 1 and low <= brkLvl and high >= brkLvl
         tapUpBar := bar_index
 
 // Optional filter for the LTF MSS: a recent zone tap and/or bias-aligned SFP.
