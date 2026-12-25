@@ -36,6 +36,10 @@ Includes zone management (age, distance and height filters), an info table and a
 - New inputs live in their own group after *Colors*, so existing inputs keep their ids and saved chart settings stay in place.
 **rev 7**
 - Next HTF MSS levels: dotted lines at the still-intact HTF swing high and low, plus two table rows (*Bullish MSS* / *Bearish MSS*) with the exact HTF close that would trigger the next MSS and its distance from price. The row marked **FLIP** is the one that turns the current bias. "Waiting for a new swing" means no intact swing exists yet, so a new HTF pivot has to confirm first.
+
+**rev 8**
+- A retest of the broken HTF level needs a bar that touches the level. Before, every bar on the far side of it counted, so once the level was lost the filter stayed armed however far away price was.
+- The bar that closes through a zone no longer counts as a tap of the breaker it has just made; a later bar has to come back to it.
 ## Settings guide
  
 Both scripts can draw this guide on the chart, with your current values in brackets: tick `Show settings guide on chart` in the `Guide` group at the bottom of the Inputs tab.
